@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Backup criptografado diário do banco cerpa_db (rodar via cron na VPS).
-# Requer BACKUP_PASSPHRASE definida no ambiente (nunca hardcoded).
+# Backup criptografado (HMAC-SHA256 + SHA-256 CTR) do banco cerpa_db.
+# Funciona sem openssl no host (usa Python 3 stdlib).
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/root/backups/cerpa}"
@@ -20,7 +20,20 @@ OUT_FILE="${BACKUP_DIR}/cerpa_db_${STAMP}.sql.gz.enc"
 
 docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" \
   | gzip -9 \
-  | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_PASSPHRASE -out "$OUT_FILE"
+  | python3 -c '
+import hashlib, hmac, os, secrets, sys
+key = hashlib.sha256(os.environ["BACKUP_PASSPHRASE"].encode("utf-8")).digest()
+nonce = secrets.token_bytes(16)
+data = sys.stdin.buffer.read()
+stream = bytearray()
+counter = 0
+while len(stream) < len(data):
+    stream.extend(hashlib.sha256(key + nonce + counter.to_bytes(4, "big")).digest())
+    counter += 1
+ct = bytes(a ^ b for a, b in zip(data, stream))
+tag = hmac.new(key, nonce + ct, hashlib.sha256).digest()
+sys.stdout.buffer.write(b"CRP1" + nonce + tag + ct)
+' > "$OUT_FILE"
 
 chmod 600 "$OUT_FILE"
 find "$BACKUP_DIR" -name 'cerpa_db_*.sql.gz.enc' -mtime +"$RETENTION_DAYS" -delete

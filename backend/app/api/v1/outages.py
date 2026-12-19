@@ -1,8 +1,8 @@
 from datetime import UTC, date, datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.audit import record_audit
@@ -26,7 +26,7 @@ from app.services.criticality_engine import (
     calculate_structure_criticality,
     calculate_unit_max_criticality,
 )
-from app.services.notification_service import notify_outage_background
+from app.services.outbox_service import enqueue_outage_notification
 from app.services.settings_service import load_runtime_scoring_params, load_weights_map
 
 router = APIRouter(prefix="/outages", tags=["outages"])
@@ -87,7 +87,6 @@ async def list_outages(
 @router.post("", response_model=OutageOut, status_code=status.HTTP_201_CREATED)
 async def report_outage(
     payload: OutageCreate,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> OutageOut:
@@ -201,18 +200,15 @@ async def report_outage(
         resource_id=report.id,
         details={"uc_code": unit.uc_code, "criticality_snapshot": snapshot},
     )
+    await enqueue_outage_notification(
+        db,
+        outage_report=report,
+        uc_code=unit.uc_code,
+        property_name=unit.property_name,
+        region_feeder=unit.region_feeder,
+    )
     await db.commit()
     await db.refresh(report)
-
-    session_factory = async_sessionmaker(bind=db.bind, class_=AsyncSession, expire_on_commit=False)
-    background_tasks.add_task(
-        notify_outage_background,
-        report.id,
-        unit.uc_code,
-        unit.property_name,
-        unit.region_feeder,
-        session_factory,
-    )
     return _to_outage_out(report, unit)
 
 

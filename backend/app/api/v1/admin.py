@@ -14,6 +14,7 @@ from app.models.entities import (
     ConsumerUnit,
     CriticalityWeight,
     GeneratorType,
+    NotificationOutbox,
     SystemSetting,
     User,
     UserRole,
@@ -35,6 +36,7 @@ from app.services.criticality_engine import (
     calculate_structure_criticality,
     calculate_unit_max_criticality,
 )
+from app.services.outbox_service import process_pending_outbox
 from app.services.session_service import revoke_all_user_sessions
 from app.services.settings_catalog import validate_setting_value
 from app.services.settings_service import load_runtime_scoring_params, load_weights_map
@@ -356,12 +358,50 @@ async def simulate_scoring_policy(
     )
 
 
+@router.get("/outbox")
+async def list_outbox_entries(
+    status_filter: str | None = Query(default=None, alias="status", max_length=20),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    stmt = select(NotificationOutbox).order_by(NotificationOutbox.created_at.desc())
+    if status_filter:
+        stmt = stmt.where(NotificationOutbox.status == status_filter.upper())
+    rows = (await db.execute(stmt.limit(limit).offset(offset))).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "dedup_key": r.dedup_key,
+            "outage_report_id": r.outage_report_id,
+            "status": r.status,
+            "attempts": r.attempts,
+            "max_attempts": r.max_attempts,
+            "last_error": r.last_error,
+            "next_attempt_at": r.next_attempt_at.isoformat(),
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.post("/outbox/process")
+async def trigger_outbox_processing(
+    limit: int = Query(default=20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    return await process_pending_outbox(db, limit=limit)
+
+
 @router.get("/audit", response_model=list[AuditLogOut])
 async def list_audit_logs(
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
 ) -> list[AuditLogOut]:
     rows = (
-        await db.execute(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit))
+        await db.execute(
+            select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit).offset(offset)
+        )
     ).scalars().all()
     return [AuditLogOut.model_validate(r) for r in rows]

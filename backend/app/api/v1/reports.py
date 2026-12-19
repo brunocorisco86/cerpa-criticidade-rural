@@ -26,6 +26,8 @@ def _anon_tag(value: str) -> str:
 async def export_outages_csv(
     days: int = Query(default=30, ge=1, le=365),
     anonymize: bool = Query(default=True),
+    limit: int = Query(default=5000, ge=1, le=10000),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_roles([UserRole.OPERADOR_CERPA, UserRole.ADMIN_COOP])),
 ) -> Response:
@@ -35,6 +37,8 @@ async def export_outages_csv(
         .options(selectinload(OutageReport.consumer_unit).selectinload(ConsumerUnit.owner))
         .where(OutageReport.reported_at >= cutoff)
         .order_by(OutageReport.reported_at.desc())
+        .limit(limit)
+        .offset(offset)
     )
     reports = (await db.execute(stmt)).scalars().all()
 

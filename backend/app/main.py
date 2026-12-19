@@ -1,3 +1,6 @@
+import time
+import uuid
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -16,6 +19,7 @@ from app.api.v1 import (
     units,
 )
 from app.core.config import get_settings
+from app.core.telemetry import telemetry
 
 
 def create_app() -> FastAPI:
@@ -43,8 +47,13 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
-    async def no_store_api_responses(request: Request, call_next):
+    async def request_context_and_security_headers(request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+        start = time.perf_counter()
         response = await call_next(request)
+        duration_ms = (time.perf_counter() - start) * 1000.0
+        telemetry.record_request(duration_ms)
+        response.headers["X-Request-ID"] = request_id
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
             response.headers["Pragma"] = "no-cache"

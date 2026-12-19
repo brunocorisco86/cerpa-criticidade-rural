@@ -39,6 +39,8 @@ async def get_criticality_ranking(
     has_generator: GeneratorType | None = Query(default=None),
     region_feeder: str | None = Query(default=None, max_length=80),
     outages_only: bool = Query(default=False),
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_roles([UserRole.OPERADOR_CERPA, UserRole.ADMIN_COOP])),
 ) -> DashboardSummary:
@@ -137,7 +139,7 @@ async def get_criticality_ranking(
         critical_units=critical_count,
         active_outages=active_count,
         dispatched_outages=dispatched_count,
-        items=items,
+        items=items[offset : offset + limit],
     )
 
 

@@ -9,6 +9,7 @@ from app.core.audit import record_audit
 from app.core.rate_limit import login_rate_limiter
 from app.core.rbac import get_current_user
 from app.core.security import decode_token, hash_jti, verify_password
+from app.core.telemetry import telemetry
 from app.db.session import get_db
 from app.models.entities import User, UserSession
 from app.schemas.api import LoginRequest, RefreshRequest, TokenResponse, UserOut
@@ -39,6 +40,7 @@ async def login(
         or not user.is_active
         or not verify_password(payload.password, user.password_hash)
     ):
+        telemetry.login_errors_total += 1
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="CPF ou senha inválidos.",
