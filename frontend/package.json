@@ -7,6 +7,8 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
+    "build:subpath": "tsc --noEmit && vite build --mode subpath && node scripts/verify-pwa-subpath.mjs",
+    "verify:pwa": "node scripts/verify-pwa-subpath.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

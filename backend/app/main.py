@@ -42,6 +42,14 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
     )
 
+    @app.middleware("http")
+    async def no_store_api_responses(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(_: Request, __: Exception) -> JSONResponse:
         # Generic message so stack traces, SQL errors or env vars never leak.

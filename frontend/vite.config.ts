@@ -12,6 +12,8 @@ export default defineConfig(({ mode }) => {
         registerType: "autoUpdate",
         includeAssets: ["icon.svg"],
         manifest: {
+          id: base,
+          lang: "pt-BR",
           name: "CERPA Criticidade Rural",
           short_name: "CERPA Rural",
           description: "Registro de quedas de energia e priorização elétrica rural",
@@ -23,7 +25,7 @@ export default defineConfig(({ mode }) => {
           scope: base,
           icons: [
             {
-              src: "icon.svg",
+              src: `${base}icon.svg`,
               sizes: "any",
               type: "image/svg+xml",
               purpose: "any maskable"
@@ -32,7 +34,30 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ["**/*.{js,css,html,svg}"],
-          navigateFallback: `${base}index.html`
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          navigateFallback: `${base}index.html`,
+          // Never hijack API, health, metrics or docs navigations with the SPA shell.
+          navigateFallbackDenylist: [
+            /^\/cerpa\/api\//,
+            /^\/api\//,
+            /^\/cerpa\/health/,
+            /^\/health/,
+            /^\/cerpa\/metrics/,
+            /^\/metrics/,
+            /^\/cerpa\/docs/,
+            /^\/cerpa\/redoc/,
+            /^\/cerpa\/openapi\.json/
+          ],
+          // Never cache authenticated API responses or personal data.
+          runtimeCaching: [
+            {
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith("/cerpa/api/") || url.pathname.startsWith("/api/"),
+              handler: "NetworkOnly"
+            }
+          ]
         }
       })
     ],
