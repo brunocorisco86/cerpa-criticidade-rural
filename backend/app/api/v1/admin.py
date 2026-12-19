@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.audit import record_audit
 from app.core.config import get_settings
@@ -10,13 +11,18 @@ from app.core.security import hash_password
 from app.db.session import get_db
 from app.models.entities import (
     AuditLog,
+    ConsumerUnit,
     CriticalityWeight,
+    GeneratorType,
     SystemSetting,
     User,
     UserRole,
 )
 from app.schemas.api import (
     AuditLogOut,
+    ScoringSimulationRequest,
+    ScoringSimulationResponse,
+    ScoringSimulationScenarioOut,
     SystemSettingOut,
     SystemSettingUpdate,
     UserCreate,
@@ -25,7 +31,13 @@ from app.schemas.api import (
     WeightOut,
     WeightUpdate,
 )
+from app.services.criticality_engine import (
+    calculate_structure_criticality,
+    calculate_unit_max_criticality,
+)
 from app.services.session_service import revoke_all_user_sessions
+from app.services.settings_catalog import validate_setting_value
+from app.services.settings_service import load_runtime_scoring_params, load_weights_map
 
 # Entire admin router is strictly closed to ADMIN_COOP
 router = APIRouter(
@@ -218,6 +230,13 @@ async def upsert_setting(
             value_to_store = encrypt_secret(value_to_store, master_key)
         elif value_to_store == "[REDACTED]":
             value_to_store = row.value_json
+    else:
+        validation_error = validate_setting_value(setting_key, value_to_store)
+        if validation_error is not None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=validation_error,
+            )
 
     if row is None:
         row = SystemSetting(
@@ -247,6 +266,94 @@ async def upsert_setting(
     if out.is_sensitive:
         out.value_json = "[REDACTED]"
     return out
+
+
+@router.post("/scoring/simulate", response_model=ScoringSimulationResponse)
+async def simulate_scoring_policy(
+    payload: ScoringSimulationRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ScoringSimulationResponse:
+    """Preview impact of candidate scoring parameters without persisting changes."""
+    weights_map = await load_weights_map(db)
+    _, current_bonus, current_mults = await load_runtime_scoring_params(db)
+    version_setting = (
+        await db.execute(select(SystemSetting).where(SystemSetting.key == "scoring_policy_version"))
+    ).scalar_one_or_none()
+    current_version = str(version_setting.value_json) if version_setting is not None else "v1.0"
+
+    candidate_mults = {
+        GeneratorType.NONE: payload.candidate_gen_none,
+        GeneratorType.MANUAL: payload.candidate_gen_manual,
+        GeneratorType.AUTO: payload.candidate_gen_auto,
+    }
+
+    units = (
+        await db.execute(select(ConsumerUnit).options(selectinload(ConsumerUnit.structures)))
+    ).scalars().all()
+
+    scenarios: list[ScoringSimulationScenarioOut] = []
+    deltas: list[float] = []
+    for unit in units:
+        if not unit.structures:
+            continue
+        cur_scores: list[float] = []
+        sim_scores: list[float] = []
+        for s in unit.structures:
+            w = weights_map.get((s.activity_type, s.structure_type), (None, {}))
+            cur_scores.append(
+                calculate_structure_criticality(
+                    activity_type=s.activity_type,
+                    structure_type=s.structure_type,
+                    status=s.status,
+                    housing_date=s.housing_date,
+                    has_generator=unit.has_generator,
+                    base_weight_override=w[0],
+                    age_rules=w[1],
+                    generator_multipliers=current_mults,
+                    has_active_outage=True,
+                    outage_bonus=current_bonus,
+                ).score
+            )
+            sim_scores.append(
+                calculate_structure_criticality(
+                    activity_type=s.activity_type,
+                    structure_type=s.structure_type,
+                    status=s.status,
+                    housing_date=s.housing_date,
+                    has_generator=unit.has_generator,
+                    base_weight_override=w[0],
+                    age_rules=w[1],
+                    generator_multipliers=candidate_mults,
+                    has_active_outage=True,
+                    outage_bonus=payload.candidate_outage_bonus,
+                ).score
+            )
+        cur_max = calculate_unit_max_criticality(cur_scores)
+        sim_max = calculate_unit_max_criticality(sim_scores)
+        delta = round(sim_max - cur_max, 1)
+        deltas.append(delta)
+        if len(scenarios) < 25:
+            lead = unit.structures[0]
+            scenarios.append(
+                ScoringSimulationScenarioOut(
+                    uc_code=unit.uc_code,
+                    activity_type=lead.activity_type,
+                    structure_type=lead.structure_type,
+                    has_generator=unit.has_generator,
+                    current_score=cur_max,
+                    simulated_score=sim_max,
+                    delta=delta,
+                )
+            )
+
+    avg_delta = round(sum(deltas) / len(deltas), 2) if deltas else 0.0
+    return ScoringSimulationResponse(
+        current_policy_version=current_version,
+        candidate_policy_version=payload.candidate_policy_version,
+        total_units_evaluated=len(deltas),
+        avg_delta=avg_delta,
+        scenarios=scenarios,
+    )
 
 
 @router.get("/audit", response_model=list[AuditLogOut])

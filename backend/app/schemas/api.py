@@ -185,6 +185,8 @@ class OutageOut(BaseModel):
     status: OutageStatus
     severity_note: str | None
     criticality_snapshot: float
+    scoring_policy_version: str = "v1.0"
+    criticality_breakdown_json: dict[str, Any] | None = None
     reported_at: datetime
     dispatched_at: datetime | None
     producer_restored_at: datetime | None = None
@@ -382,6 +384,32 @@ class MdmUnitOut(BaseModel):
     structure_count: int
     missing_gps: bool
     missing_feeder: bool
+
+
+class ScoringSimulationRequest(BaseModel):
+    candidate_outage_bonus: float = Field(..., ge=0.0, le=50.0)
+    candidate_gen_none: float = Field(default=1.0, ge=0.0, le=2.0)
+    candidate_gen_manual: float = Field(default=0.65, ge=0.0, le=2.0)
+    candidate_gen_auto: float = Field(default=0.30, ge=0.0, le=2.0)
+    candidate_policy_version: str = Field(default="preview", min_length=1, max_length=32)
+
+
+class ScoringSimulationScenarioOut(BaseModel):
+    uc_code: str
+    activity_type: ActivityType
+    structure_type: StructureType
+    has_generator: GeneratorType
+    current_score: float
+    simulated_score: float
+    delta: float
+
+
+class ScoringSimulationResponse(BaseModel):
+    current_policy_version: str
+    candidate_policy_version: str
+    total_units_evaluated: int
+    avg_delta: float
+    scenarios: list[ScoringSimulationScenarioOut]
 
 
 class DashboardRankingItem(BaseModel):

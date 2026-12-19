@@ -186,6 +186,10 @@ class OutageReport(Base):
     )
     severity_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     criticality_snapshot: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    scoring_policy_version: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="v1.0"
+    )
+    criticality_breakdown_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     reported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )

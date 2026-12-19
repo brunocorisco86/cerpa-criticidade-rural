@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -54,6 +54,8 @@ def _to_outage_out(report: OutageReport, unit: ConsumerUnit) -> OutageOut:
         status=report.status,
         severity_note=report.severity_note,
         criticality_snapshot=report.criticality_snapshot,
+        scoring_policy_version=report.scoring_policy_version,
+        criticality_breakdown_json=report.criticality_breakdown_json,
         reported_at=report.reported_at,
         dispatched_at=report.dispatched_at,
         producer_restored_at=report.producer_restored_at,
@@ -136,23 +138,47 @@ async def report_outage(
 
     weights_map = await load_weights_map(db)
     _, outage_bonus, multipliers = await load_runtime_scoring_params(db)
-    scores = [
-        calculate_structure_criticality(
+    version_setting = (
+        await db.execute(select(SystemSetting).where(SystemSetting.key == "scoring_policy_version"))
+    ).scalar_one_or_none()
+    policy_version = str(version_setting.value_json) if version_setting is not None else "v1.0"
+    ref_date = date.today()
+
+    best_score = 0.0
+    best_breakdown: dict | None = None
+    scores: list[float] = []
+    for s in unit.structures:
+        weight_entry = weights_map.get((s.activity_type, s.structure_type), (None, {}))
+        calc = calculate_structure_criticality(
             activity_type=s.activity_type,
             structure_type=s.structure_type,
             status=s.status,
             housing_date=s.housing_date,
             has_generator=unit.has_generator,
-            base_weight_override=weights_map.get((s.activity_type, s.structure_type), (None, {}))[
-                0
-            ],
-            age_rules=weights_map.get((s.activity_type, s.structure_type), (None, {}))[1],
+            base_weight_override=weight_entry[0],
+            age_rules=weight_entry[1],
             generator_multipliers=multipliers,
             has_active_outage=True,
             outage_bonus=outage_bonus,
-        ).score
-        for s in unit.structures
-    ]
+            reference_date=ref_date,
+        )
+        scores.append(calc.score)
+        if best_breakdown is None or calc.score >= best_score:
+            best_score = calc.score
+            best_breakdown = {
+                "policy_version": policy_version,
+                "reference_date": ref_date.isoformat(),
+                "structure_id": s.id,
+                "activity_type": s.activity_type.value,
+                "structure_type": s.structure_type.value,
+                "status": s.status.value,
+                "base_weight": calc.base_weight,
+                "age_days": calc.age_days,
+                "age_factor": calc.age_factor,
+                "generator_multiplier": calc.generator_multiplier,
+                "outage_bonus": outage_bonus,
+                "final_score": calc.score,
+            }
     snapshot = calculate_unit_max_criticality(scores)
 
     report = OutageReport(
@@ -161,6 +187,8 @@ async def report_outage(
         status=OutageStatus.OPEN,
         severity_note=payload.severity_note,
         criticality_snapshot=snapshot,
+        scoring_policy_version=policy_version,
+        criticality_breakdown_json=best_breakdown,
         client_event_id=payload.client_event_id.strip() if payload.client_event_id else None,
     )
     db.add(report)

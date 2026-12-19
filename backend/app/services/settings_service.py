@@ -22,6 +22,11 @@ DEFAULT_SYSTEM_SETTINGS: dict[str, tuple[Any, str, bool]] = {
         "Nome da cooperativa exibido no painel autenticado",
         False,
     ),
+    "scoring_policy_version": (
+        "v1.0",
+        "Versão ativa da política de cálculo de criticidade",
+        False,
+    ),
     "critical_score_threshold": (
         70.0,
         "Limiar (0-100) para classificar uma UC como crítica",
