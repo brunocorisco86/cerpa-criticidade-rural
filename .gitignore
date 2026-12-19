@@ -1,0 +1,39 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Database / local data
+*.db
+*.sqlite3
+data/raw/
+data/private/
+
+# Graphify temp/cache
+graphify-out/cache/
+graphify-out/.graphify_*.json
+graphify-out/.graphify_uncached.txt
+graphify-out/.graphify_partial.txt
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store

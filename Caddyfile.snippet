@@ -1,0 +1,32 @@
+# Adicione este bloco ao Caddyfile já existente na sua VPS.
+# Substitua "cerpa.seu-dominio.com.br" pelo domínio desejado.
+cerpa.seu-dominio.com.br {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(self)"
+        -Server
+    }
+
+    # Block API documentation routes explicitly at proxy level too
+    @blocked_docs path /docs* /redoc* /openapi.json
+    respond @blocked_docs 404
+
+    handle /api/* {
+        reverse_proxy cerpa-api:8000
+    }
+
+    handle /health {
+        reverse_proxy cerpa-api:8000
+    }
+
+    handle {
+        root * /srv/cerpa/dist
+        try_files {path} /index.html
+        file_server
+    }
+}

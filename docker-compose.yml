@@ -1,0 +1,57 @@
+# PoC stack tuned for an existing VPS running PostgreSQL and Caddy.
+# API container is strictly capped at 128MB RAM.
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: cerpa-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      EXPOSE_API_DOCS: "false"
+      DB_POOL_SIZE: "2"
+      DB_MAX_OVERFLOW: "2"
+      MALLOC_ARENA_MAX: "2"
+      PYTHONOPTIMIZE: "1"
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: "0.50"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.50"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - infra_net
+
+  # Optional local PostgreSQL only when testing locally with:
+  # docker compose --profile local-db up -d
+  postgres:
+    profiles: ["local-db"]
+    image: postgres:16-alpine
+    container_name: cerpa-local-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cerpa
+      POSTGRES_USER: cerpa
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:-change-me-local-only}
+    volumes:
+      - cerpa_pg_data:/var/lib/postgresql/data
+    networks:
+      - infra_net
+
+networks:
+  infra_net:
+    name: ${DOCKER_INFRA_NETWORK:-hermes_mesh_network}
+    external: true
+
+volumes:
+  cerpa_pg_data:
