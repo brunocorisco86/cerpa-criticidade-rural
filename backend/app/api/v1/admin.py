@@ -15,6 +15,8 @@ from app.models.entities import (
     CriticalityWeight,
     GeneratorType,
     NotificationOutbox,
+    ProductionStructure,
+    StructureTypeCatalog,
     SystemSetting,
     User,
     UserRole,
@@ -32,7 +34,9 @@ from app.schemas.api import (
     WeightOut,
     WeightUpdate,
 )
+from app.services.catalog_adapter import resolve_catalog_base_weight
 from app.services.criticality_engine import (
+    DEFAULT_BASE_WEIGHTS,
     calculate_structure_criticality,
     calculate_unit_max_criticality,
 )
@@ -356,6 +360,38 @@ async def simulate_scoring_policy(
         avg_delta=avg_delta,
         scenarios=scenarios,
     )
+
+
+@router.get("/catalog/equivalence")
+async def check_catalog_equivalence(db: AsyncSession = Depends(get_db)) -> dict:
+    """Verify legacy enum base weights match the agnostic structure_type_catalog."""
+    catalog_rows = (await db.execute(select(StructureTypeCatalog))).scalars().all()
+    catalog_weights = {r.code: r.base_weight for r in catalog_rows}
+    structures = (await db.execute(select(ProductionStructure))).scalars().all()
+
+    checked = 0
+    mismatches: list[dict] = []
+    for s in structures:
+        legacy_w = DEFAULT_BASE_WEIGHTS.get((s.activity_type, s.structure_type))
+        catalog_w = resolve_catalog_base_weight(catalog_weights, s.activity_type, s.structure_type)
+        checked += 1
+        if legacy_w is None or catalog_w is None or abs(legacy_w - catalog_w) > 0.001:
+            mismatches.append(
+                {
+                    "structure_id": s.id,
+                    "activity_type": s.activity_type.value,
+                    "structure_type": s.structure_type.value,
+                    "legacy_weight": legacy_w,
+                    "catalog_weight": catalog_w,
+                }
+            )
+
+    return {
+        "total_checked": checked,
+        "mismatches_count": len(mismatches),
+        "equivalent": len(mismatches) == 0,
+        "sample_mismatches": mismatches[:10],
+    }
 
 
 @router.get("/outbox")

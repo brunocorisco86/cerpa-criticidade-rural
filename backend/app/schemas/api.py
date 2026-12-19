@@ -347,6 +347,21 @@ class StructureSyncResponse(BaseModel):
     not_found: list[str]
 
 
+class StructureSyncV2Request(BaseModel):
+    contract_version: str = Field(default="2.0", pattern=r"^2\.0$")
+    source_system: str = Field(..., min_length=2, max_length=40)
+    idempotency_key: str | None = Field(default=None, max_length=100)
+    items: list[StructureSyncItem] = Field(..., min_length=1, max_length=500)
+
+
+class StructureSyncV2Response(BaseModel):
+    contract_version: str = "2.0"
+    source_system: str
+    updated: int
+    unchanged: int
+    not_found: list[str]
+
+
 class MdmSummaryOut(BaseModel):
     total_producers: int
     total_units: int
