@@ -146,26 +146,33 @@ async def run_seed() -> None:
                         )
                     )
 
-        # 3. Bootstrap first ADMIN_COOP only if env vars are supplied and user does not exist
-        if settings.BOOTSTRAP_ADMIN_CPF and settings.BOOTSTRAP_ADMIN_PASSWORD:
+        # 3. Bootstrap first ADMIN_COOP ONLY when no ADMIN_COOP exists yet.
+        # Prevents reusing BOOTSTRAP_ADMIN_PASSWORD after initial provisioning.
+        any_admin = (
+            await db.execute(select(User.id).where(User.role == UserRole.ADMIN_COOP).limit(1))
+        ).scalar_one_or_none()
+        if any_admin is not None:
+            logger.info("ADMIN_COOP already exists; ignoring BOOTSTRAP_ADMIN_* credentials.")
+        elif settings.BOOTSTRAP_ADMIN_CPF and settings.BOOTSTRAP_ADMIN_PASSWORD:
             cpf = normalize_cpf(settings.BOOTSTRAP_ADMIN_CPF)
             if not is_valid_cpf(cpf):
                 raise ValueError("BOOTSTRAP_ADMIN_CPF inválido.")
-            existing_admin = (
-                await db.execute(select(User).where(User.cpf == cpf))
-            ).scalar_one_or_none()
-            if existing_admin is None:
-                db.add(
-                    User(
-                        cpf=cpf,
-                        full_name=settings.BOOTSTRAP_ADMIN_NAME,
-                        phone="",
-                        password_hash=hash_password(settings.BOOTSTRAP_ADMIN_PASSWORD),
-                        role=UserRole.ADMIN_COOP,
-                        is_active=True,
-                    )
+            if settings.is_production and len(settings.BOOTSTRAP_ADMIN_PASSWORD) < 12:
+                raise ValueError("BOOTSTRAP_ADMIN_PASSWORD deve ter ao menos 12 caracteres.")
+            db.add(
+                User(
+                    cpf=cpf,
+                    full_name=settings.BOOTSTRAP_ADMIN_NAME,
+                    phone="",
+                    password_hash=hash_password(settings.BOOTSTRAP_ADMIN_PASSWORD),
+                    role=UserRole.ADMIN_COOP,
+                    is_active=True,
                 )
-                logger.info("Initial ADMIN_COOP user created.")
+            )
+            logger.info(
+                "Initial ADMIN_COOP user created. Rotate password and remove "
+                "BOOTSTRAP_ADMIN_PASSWORD from .env."
+            )
         else:
             logger.info("BOOTSTRAP_ADMIN_* not provided; skipping admin creation.")
 
