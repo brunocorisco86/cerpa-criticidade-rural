@@ -28,6 +28,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    const refreshToken = session?.refresh_token;
+    if (refreshToken) {
+      void apiRequest(
+        "/auth/logout",
+        {
+          method: "POST",
+          body: JSON.stringify({ refresh_token: refreshToken })
+        },
+        false
+      ).catch(() => undefined);
+    }
     saveStoredSession(null);
     setSession(null);
   };

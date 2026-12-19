@@ -25,6 +25,7 @@ from app.schemas.api import (
     WeightOut,
     WeightUpdate,
 )
+from app.services.session_service import revoke_all_user_sessions
 
 # Entire admin router is strictly closed to ADMIN_COOP
 router = APIRouter(
@@ -88,10 +89,18 @@ async def update_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
 
     updates = payload.model_dump(exclude_unset=True)
+    should_revoke_sessions = False
     if "password" in updates and updates["password"]:
         user.password_hash = hash_password(updates.pop("password"))
+        should_revoke_sessions = True
+    if "is_active" in updates and updates["is_active"] is False:
+        should_revoke_sessions = True
     for field, value in updates.items():
         setattr(user, field, value)
+
+    revoked_count = 0
+    if should_revoke_sessions:
+        revoked_count = await revoke_all_user_sessions(db, user.id)
 
     await record_audit(
         db,
@@ -99,11 +108,37 @@ async def update_user(
         action="USER_UPDATED",
         resource_type="user",
         resource_id=user.id,
-        details={"fields": list(payload.model_dump(exclude_unset=True).keys())},
+        details={
+            "fields": list(payload.model_dump(exclude_unset=True).keys()),
+            "revoked_sessions": revoked_count,
+        },
     )
     await db.commit()
     await db.refresh(user)
     return UserOut.model_validate(user)
+
+
+@router.post("/users/{user_id}/revoke-sessions")
+async def revoke_user_sessions(
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin_user: User = Depends(require_roles([UserRole.ADMIN_COOP])),
+) -> dict[str, int]:
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
+
+    revoked_count = await revoke_all_user_sessions(db, user_id)
+    await record_audit(
+        db,
+        actor_user_id=admin_user.id,
+        action="USER_SESSIONS_REVOKED",
+        resource_type="user",
+        resource_id=user_id,
+        details={"revoked_sessions": revoked_count},
+    )
+    await db.commit()
+    return {"revoked_sessions": revoked_count}
 
 
 @router.get("/weights", response_model=list[WeightOut])

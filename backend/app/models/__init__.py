@@ -23,6 +23,7 @@ from app.models.entities import (
     SystemSetting,
     User,
     UserRole,
+    UserSession,
 )
 
 __all__ = [
@@ -50,4 +51,5 @@ __all__ = [
     "SystemSetting",
     "User",
     "UserRole",
+    "UserSession",
 ]

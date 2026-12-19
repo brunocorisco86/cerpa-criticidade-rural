@@ -1,4 +1,6 @@
+import hashlib
 import re
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -45,7 +47,17 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
         return False
 
 
-def create_token(subject: str, role: str, token_type: str, expires_delta: timedelta) -> str:
+def hash_jti(jti: str) -> str:
+    return hashlib.sha256(jti.encode("utf-8")).hexdigest()
+
+
+def create_token(
+    subject: str,
+    role: str,
+    token_type: str,
+    expires_delta: timedelta,
+    jti: str | None = None,
+) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
@@ -55,6 +67,8 @@ def create_token(subject: str, role: str, token_type: str, expires_delta: timede
         "iat": int(now.timestamp()),
         "exp": int((now + expires_delta).timestamp()),
     }
+    if jti is not None:
+        payload["jti"] = jti
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
@@ -68,14 +82,24 @@ def create_access_token(user_id: int, role: str) -> str:
     )
 
 
-def create_refresh_token(user_id: int, role: str) -> str:
+def create_refresh_token_with_meta(user_id: int, role: str) -> tuple[str, str, datetime]:
     settings = get_settings()
-    return create_token(
+    jti = secrets.token_urlsafe(24)
+    delta = timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    expires_at = datetime.now(UTC) + delta
+    token = create_token(
         subject=str(user_id),
         role=role,
         token_type="refresh",
-        expires_delta=timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        expires_delta=delta,
+        jti=jti,
     )
+    return token, jti, expires_at
+
+
+def create_refresh_token(user_id: int, role: str) -> str:
+    token, _, _ = create_refresh_token_with_meta(user_id, role)
+    return token
 
 
 def decode_token(token: str, expected_type: str = "access") -> dict[str, Any]:
