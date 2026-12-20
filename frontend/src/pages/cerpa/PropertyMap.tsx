@@ -41,7 +41,7 @@ function buildCriticalityIcon(pt: GeoPoint): L.DivIcon {
   if (pt.has_active_outage) {
     return L.divIcon({
       className: "cerpa-marker-outage",
-      html: `<div style="width:28px;height:28px;border-radius:9999px;background:#dc2626;color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;border:2px solid #7f1d1d;box-shadow:0 0 0 5px rgba(220,38,38,0.28);">⚡</div>`,
+      html: `<div role="img" aria-label="Queda ativa" style="width:28px;height:28px;border-radius:9999px;background:#dc2626;color:#fff;display:flex;align-items:center;justify-content:center;border:2px solid #7f1d1d;box-shadow:0 0 0 5px rgba(220,38,38,0.28);"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg></div>`,
       iconSize: [28, 28],
       iconAnchor: [14, 14]
     });
@@ -56,10 +56,65 @@ function buildCriticalityIcon(pt: GeoPoint): L.DivIcon {
   const size = pt.criticality_score >= 70 ? 22 : 16;
   return L.divIcon({
     className: "cerpa-marker",
-    html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.35);">${label}</div>`,
+    html: `<div role="img" aria-label="Criticidade ${pt.criticality_score.toFixed(0)}" style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.35);">${label}</div>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2]
   });
+}
+
+function appendPopupLine(parent: HTMLElement, label: string, value: string) {
+  const row = document.createElement("div");
+  const strong = document.createElement("strong");
+  strong.textContent = `${label}: `;
+  row.appendChild(strong);
+  row.appendChild(document.createTextNode(value));
+  parent.appendChild(row);
+}
+
+function buildUnitPopupNode(pt: GeoPoint): HTMLElement {
+  const root = document.createElement("div");
+  root.style.fontSize = "12px";
+  root.style.lineHeight = "1.45";
+  root.style.minWidth = "190px";
+
+  const title = document.createElement("div");
+  title.style.fontWeight = "700";
+  title.style.fontSize = "13px";
+  title.style.marginBottom = "4px";
+  title.textContent = pt.property_name;
+  root.appendChild(title);
+
+  appendPopupLine(root, "UC", pt.uc_code);
+  appendPopupLine(root, "Região/Alim.", pt.region_feeder || "Não informado");
+  appendPopupLine(root, "Gerador", GEN_LABEL[pt.has_generator] || pt.has_generator);
+  appendPopupLine(root, "Criticidade", `${pt.criticality_score.toFixed(0)} pts`);
+
+  if (pt.has_active_outage) {
+    const alert = document.createElement("div");
+    alert.style.color = "#dc2626";
+    alert.style.fontWeight = "700";
+    alert.style.marginTop = "4px";
+    alert.textContent = "SEM ENERGIA (chamado aberto)";
+    root.appendChild(alert);
+  }
+  return root;
+}
+
+function buildAssetPopupNode(asset: ElectricalAsset): HTMLElement {
+  const root = document.createElement("div");
+  root.style.fontSize = "12px";
+  root.style.lineHeight = "1.4";
+
+  const title = document.createElement("div");
+  title.style.fontWeight = "700";
+  title.textContent = `POI ${asset.code} — ${asset.name}`;
+  root.appendChild(title);
+
+  appendPopupLine(root, "Tipo", asset.asset_type);
+  if (asset.latitude !== null && asset.longitude !== null) {
+    appendPopupLine(root, "Coord", `${asset.latitude.toFixed(3)}, ${asset.longitude.toFixed(3)}`);
+  }
+  return root;
 }
 
 const GEN_LABEL: Record<string, string> = {
@@ -126,19 +181,10 @@ export default function PropertyMap({
         zIndexOffset: pt.has_active_outage ? 1000 : pt.criticality_score >= 70 ? 500 : 0
       });
       marker.bindTooltip(
-        `${pt.uc_code} • ${pt.criticality_score.toFixed(0)} pts${pt.has_active_outage ? " ⚡" : ""}`,
+        `${pt.uc_code} • ${pt.criticality_score.toFixed(0)} pts${pt.has_active_outage ? " (SEM ENERGIA)" : ""}`,
         { direction: "top", offset: [0, -10] }
       );
-      marker.bindPopup(
-        `<div style="font-size:12px;line-height:1.45;min-width:190px">
-          <strong style="font-size:13px">${pt.property_name}</strong><br/>
-          <span><strong>UC:</strong> ${pt.uc_code}</span><br/>
-          <span><strong>Região/Alim.:</strong> ${pt.region_feeder || "Não informado"}</span><br/>
-          <span><strong>Gerador:</strong> ${GEN_LABEL[pt.has_generator] || pt.has_generator}</span><br/>
-          <span><strong>Criticidade:</strong> ${pt.criticality_score.toFixed(0)} pts</span>
-          ${pt.has_active_outage ? "<br/><strong style='color:#dc2626'>⚡ SEM ENERGIA (chamado aberto)</strong>" : ""}
-        </div>`
-      );
+      marker.bindPopup(buildUnitPopupNode(pt));
       marker.addTo(layer);
       markersByUcRef.current.set(pt.uc_code, marker);
     }
@@ -165,13 +211,7 @@ export default function PropertyMap({
           zIndexOffset: 750
         })
           .bindTooltip(`POI: ${asset.code} (${asset.asset_type})`, { direction: "top" })
-          .bindPopup(
-            `<div style="font-size:12px;line-height:1.4">
-              <strong>🔌 ${asset.code} — ${asset.name}</strong><br/>
-              Tipo: ${asset.asset_type}<br/>
-              Coord: ${asset.latitude.toFixed(3)}, ${asset.longitude.toFixed(3)}
-            </div>`
-          )
+          .bindPopup(buildAssetPopupNode(asset))
           .addTo(layer);
       }
     }

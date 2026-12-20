@@ -21,6 +21,8 @@ const STATUS_BADGE: Record<string, string> = {
   REOPENED: "REABERTO"
 };
 
+const PAGE_SIZE = 25;
+
 export function CerpaDashboardPage() {
   const [tab, setTab] = useState<"ranking" | "clusters" | "history">("ranking");
   const [mapFocus, setMapFocus] = useState<MapFocusTarget | null>(null);
@@ -29,6 +31,11 @@ export function CerpaDashboardPage() {
   const [generatorFilter, setGeneratorFilter] = useState<"" | GeneratorType>("");
   const [outagesOnly, setOutagesOnly] = useState(false);
   const [regionFilter, setRegionFilter] = useState("");
+  const [debouncedRegion, setDebouncedRegion] = useState("");
+  const [page, setPage] = useState(0);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const [secondsAgo, setSecondsAgo] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revealedContacts, setRevealedContacts] = useState<Record<number, string>>({});
@@ -44,28 +51,59 @@ export function CerpaDashboardPage() {
     tone: "primary" | "warning" | "danger";
   } | null>(null);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedRegion(regionFilter.trim());
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [regionFilter]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [activityFilter, generatorFilter, debouncedRegion, outagesOnly]);
+
   const loadRanking = useCallback(async () => {
     setLoading(true);
     setError(null);
     const params = new URLSearchParams();
     if (activityFilter) params.set("activity_type", activityFilter);
     if (generatorFilter) params.set("has_generator", generatorFilter);
-    if (regionFilter.trim()) params.set("region_feeder", regionFilter.trim());
+    if (debouncedRegion) params.set("region_feeder", debouncedRegion);
     if (outagesOnly) params.set("outages_only", "true");
+    params.set("limit", String(PAGE_SIZE));
+    params.set("offset", String(page * PAGE_SIZE));
 
     try {
       const data = await apiRequest<DashboardSummary>(`/dashboard/ranking?${params.toString()}`);
       setSummary(data);
+      setLastUpdatedAt(Date.now());
+      setSecondsAgo(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao carregar ranking.");
     } finally {
       setLoading(false);
     }
-  }, [activityFilter, generatorFilter, regionFilter, outagesOnly]);
+  }, [activityFilter, generatorFilter, debouncedRegion, outagesOnly, page]);
 
   useEffect(() => {
     void loadRanking();
   }, [loadRanking]);
+
+  useEffect(() => {
+    if (!lastUpdatedAt) return;
+    const id = window.setInterval(() => {
+      setSecondsAgo(Math.max(0, Math.floor((Date.now() - lastUpdatedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [lastUpdatedAt]);
+
+  useEffect(() => {
+    if (!autoRefresh || tab !== "ranking") return;
+    const id = window.setInterval(() => {
+      void loadRanking();
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, [autoRefresh, tab, loadRanking]);
 
   const updateOutage = async (outageId: number, status: OutageStatus, reason?: string) => {
     try {
@@ -328,13 +366,30 @@ export function CerpaDashboardPage() {
           Somente quedas ativas
         </label>
 
-        <button
-          type="button"
-          onClick={() => void loadRanking()}
-          className="ml-auto rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
-        >
-          Atualizar
-        </button>
+        <label className="flex cursor-pointer items-center gap-1.5 px-2 text-xs font-medium text-slate-600">
+          <input
+            type="checkbox"
+            checked={autoRefresh}
+            onChange={(e) => setAutoRefresh(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700"
+          />
+          Auto (30s)
+        </label>
+
+        <div className="ml-auto flex items-center gap-3">
+          {lastUpdatedAt && (
+            <span className="text-xs text-slate-500" aria-live="polite">
+              Atualizado há {secondsAgo} s
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadRanking()}
+            className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+          >
+            Atualizar
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -479,6 +534,36 @@ export function CerpaDashboardPage() {
               </div>
             </div>
           ))}
+
+          {summary && summary.total_units > PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white px-4 py-3 text-xs text-slate-600 shadow-sm ring-1 ring-slate-200">
+              <span>
+                Mostrando {page * PAGE_SIZE + 1}–
+                {Math.min((page + 1) * PAGE_SIZE, summary.total_units)} de {summary.total_units} UCs
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Anterior
+                </button>
+                <span className="font-semibold text-slate-800">
+                  Página {page + 1} de {Math.max(1, Math.ceil(summary.total_units / PAGE_SIZE))}
+                </span>
+                <button
+                  type="button"
+                  disabled={(page + 1) * PAGE_SIZE >= summary.total_units}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Próxima
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
         </>
