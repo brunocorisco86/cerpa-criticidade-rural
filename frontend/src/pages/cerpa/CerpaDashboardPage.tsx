@@ -2,7 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../../api/client";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ScoreBadge } from "../../components/ScoreBadge";
-import type { ActivityType, DashboardSummary, GeneratorType, OutageStatus } from "../../types";
+import { ScoreBreakdownCard } from "../../components/ScoreBreakdownCard";
+import type {
+  ActivityType,
+  DashboardRankingItem,
+  DashboardSummary,
+  GeneratorType,
+  OutageStatus
+} from "../../types";
 import { ClustersTab } from "./ClustersTab";
 import { HistoryTab } from "./HistoryTab";
 import type { MapFocusTarget } from "./PropertyMap";
@@ -25,6 +32,7 @@ export function CerpaDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [revealedContacts, setRevealedContacts] = useState<Record<number, string>>({});
+  const [detailItem, setDetailItem] = useState<DashboardRankingItem | null>(null);
   const [pendingTransition, setPendingTransition] = useState<{
     outageId: number;
     ucCode: string;
@@ -105,6 +113,119 @@ export function CerpaDashboardPage() {
           if (item) await updateOutage(item.outageId, item.nextStatus, reason);
         }}
       />
+
+      {detailItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="detail-dialog-title"
+          onClick={() => setDetailItem(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl ring-1 ring-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h2 id="detail-dialog-title" className="text-base font-bold text-slate-900">
+                  {detailItem.property_name}
+                </h2>
+                <p className="text-xs text-slate-600">
+                  UC {detailItem.uc_code} • {detailItem.region_feeder || "Sem alimentador"} • Gerador:{" "}
+                  <strong>{detailItem.has_generator}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailItem(null)}
+                className="rounded-xl border border-slate-300 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Fechar
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <ScoreBreakdownCard
+                breakdown={detailItem.active_outage_breakdown}
+                policyVersion={detailItem.active_outage_policy_version}
+              />
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                <p className="font-bold text-slate-900">Contato & Atendimento</p>
+                <p className="mt-1">
+                  Produtor: <strong>{detailItem.producer_name}</strong> • Telefone:{" "}
+                  <strong>
+                    {detailItem.active_outage_id && revealedContacts[detailItem.active_outage_id]
+                      ? revealedContacts[detailItem.active_outage_id]
+                      : detailItem.producer_phone || "s/ telefone"}
+                  </strong>
+                  {detailItem.active_outage_id && !revealedContacts[detailItem.active_outage_id] && (
+                    <button
+                      type="button"
+                      onClick={() => void revealContact(detailItem.active_outage_id!)}
+                      className="ml-2 font-semibold text-teal-700 underline hover:text-teal-900"
+                    >
+                      Ver contato (auditado)
+                    </button>
+                  )}
+                </p>
+                {detailItem.has_active_outage && (
+                  <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-3">
+                    <span>
+                      Aberto:{" "}
+                      <strong>
+                        {detailItem.active_outage_reported_at
+                          ? new Date(detailItem.active_outage_reported_at).toLocaleString("pt-BR")
+                          : "-"}
+                      </strong>
+                    </span>
+                    <span>
+                      Assumido:{" "}
+                      <strong>
+                        {detailItem.active_outage_assumed_at
+                          ? new Date(detailItem.active_outage_assumed_at).toLocaleString("pt-BR")
+                          : "-"}
+                      </strong>
+                    </span>
+                    <span>
+                      Despachado:{" "}
+                      <strong>
+                        {detailItem.active_outage_dispatched_at
+                          ? new Date(detailItem.active_outage_dispatched_at).toLocaleString("pt-BR")
+                          : "-"}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <p className="text-xs font-bold text-slate-900">
+                  Estruturas vinculadas ({detailItem.structures.length})
+                </p>
+                <div className="mt-1.5 space-y-1.5">
+                  {detailItem.structures.map((st) => (
+                    <div
+                      key={st.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    >
+                      <span>
+                        <strong>{st.label || st.structure_type}</strong> • {st.activity_type} •{" "}
+                        {st.status === "ATIVO" ? "Ativo" : "Vazio sanitário"}
+                        {st.age_days !== null ? ` • ${st.age_days} d` : ""}
+                      </span>
+                      <span className="font-bold text-teal-800">
+                        {st.criticality_score.toFixed(1)} pts
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex gap-2">
         <button
           type="button"
@@ -282,6 +403,13 @@ export function CerpaDashboardPage() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <ScoreBadge score={item.criticality_score} hasOutage={item.has_active_outage} />
+                  <button
+                    type="button"
+                    onClick={() => setDetailItem(item)}
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Ver detalhes
+                  </button>
                   {item.active_outage_id &&
                     (item.active_outage_status === "OPEN" ||
                       item.active_outage_status === "REOPENED") && (

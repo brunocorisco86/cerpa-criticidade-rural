@@ -64,6 +64,21 @@ export interface OutageReport {
   resolved_at: string | null;
 }
 
+export interface ScoreBreakdown {
+  policy_version?: string;
+  reference_date?: string;
+  structure_id?: number;
+  activity_type?: ActivityType | string;
+  structure_type?: StructureType | string;
+  status?: StructureStatus | string;
+  base_weight?: number;
+  age_days?: number | null;
+  age_factor?: number;
+  generator_multiplier?: number;
+  outage_bonus?: number;
+  final_score?: number;
+}
+
 export interface DashboardRankingItem {
   consumer_unit_id: number;
   uc_code: string;
@@ -78,6 +93,11 @@ export interface DashboardRankingItem {
   has_active_outage: boolean;
   active_outage_id: number | null;
   active_outage_status: OutageStatus | null;
+  active_outage_reported_at?: string | null;
+  active_outage_assumed_at?: string | null;
+  active_outage_dispatched_at?: string | null;
+  active_outage_policy_version?: string | null;
+  active_outage_breakdown?: ScoreBreakdown | null;
   structures: Structure[];
 }
 
@@ -115,6 +135,47 @@ export interface SystemSetting {
   description: string;
   is_sensitive: boolean;
   updated_at: string;
+  value_type?: string | null;
+  unit?: string | null;
+  min_value?: number | null;
+  max_value?: number | null;
+}
+
+export interface OutboxEntry {
+  id: number;
+  dedup_key: string;
+  outage_report_id: number | null;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  next_attempt_at: string;
+  created_at: string;
+}
+
+export interface ScoringSimulationScenario {
+  uc_code: string;
+  activity_type: ActivityType;
+  structure_type: StructureType;
+  has_generator: GeneratorType;
+  current_score: number;
+  simulated_score: number;
+  delta: number;
+}
+
+export interface ScoringSimulationResponse {
+  current_policy_version: string;
+  candidate_policy_version: string;
+  total_units_evaluated: number;
+  avg_delta: number;
+  scenarios: ScoringSimulationScenario[];
+}
+
+export interface CatalogEquivalence {
+  total_checked: number;
+  mismatches_count: number;
+  equivalent: boolean;
+  sample_mismatches: Array<Record<string, unknown>>;
 }
 
 export interface AuditLogItem {

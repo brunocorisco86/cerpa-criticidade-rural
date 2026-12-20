@@ -42,7 +42,7 @@ from app.services.criticality_engine import (
 )
 from app.services.outbox_service import process_pending_outbox
 from app.services.session_service import revoke_all_user_sessions
-from app.services.settings_catalog import validate_setting_value
+from app.services.settings_catalog import SETTINGS_CATALOG, validate_setting_value
 from app.services.settings_service import load_runtime_scoring_params, load_weights_map
 
 # Entire admin router is strictly closed to ADMIN_COOP
@@ -209,6 +209,12 @@ async def list_settings(db: AsyncSession = Depends(get_db)) -> list[SystemSettin
         item = SystemSettingOut.model_validate(row)
         if item.is_sensitive:
             item.value_json = "[REDACTED]"
+        spec = SETTINGS_CATALOG.get(row.key)
+        if spec is not None:
+            item.value_type = spec.value_type
+            item.unit = spec.unit
+            item.min_value = spec.min_value
+            item.max_value = spec.max_value
         result.append(item)
     return result
 

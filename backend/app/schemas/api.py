@@ -454,6 +454,11 @@ class DashboardRankingItem(BaseModel):
     has_active_outage: bool
     active_outage_id: int | None
     active_outage_status: OutageStatus | None
+    active_outage_reported_at: datetime | None = None
+    active_outage_assumed_at: datetime | None = None
+    active_outage_dispatched_at: datetime | None = None
+    active_outage_policy_version: str | None = None
+    active_outage_breakdown: dict[str, Any] | None = None
     structures: list[StructureOut]
 
 
@@ -494,6 +499,10 @@ class SystemSettingOut(BaseModel):
     description: str
     is_sensitive: bool
     updated_at: datetime
+    value_type: str | None = None
+    unit: str | None = None
+    min_value: float | None = None
+    max_value: float | None = None
 
 
 class AuditLogOut(BaseModel):

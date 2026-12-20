@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -85,6 +85,8 @@ async def get_criticality_ranking(
             continue
 
         struct_outs: list[StructureOut] = []
+        lead_breakdown: dict | None = None
+        lead_score = -1.0
         for s in filtered_structures:
             weight_entry = weights_map.get((s.activity_type, s.structure_type), (None, {}))
             calc = calculate_structure_criticality(
@@ -103,6 +105,24 @@ async def get_criticality_ranking(
             so.criticality_score = calc.score
             so.age_days = calc.age_days
             struct_outs.append(so)
+            if calc.score > lead_score:
+                lead_score = calc.score
+                lead_breakdown = {
+                    "policy_version": (
+                        active_outage.scoring_policy_version if active_outage else "v1.0"
+                    ),
+                    "reference_date": date.today().isoformat(),
+                    "structure_id": s.id,
+                    "activity_type": s.activity_type.value,
+                    "structure_type": s.structure_type.value,
+                    "status": s.status.value,
+                    "base_weight": calc.base_weight,
+                    "age_days": calc.age_days,
+                    "age_factor": calc.age_factor,
+                    "generator_multiplier": calc.generator_multiplier,
+                    "outage_bonus": outage_bonus if active_outage is not None else 0.0,
+                    "final_score": calc.score,
+                }
 
         unit_score = calculate_unit_max_criticality([s.criticality_score for s in struct_outs])
         if unit_score >= critical_threshold:
@@ -131,6 +151,17 @@ async def get_criticality_ranking(
                 has_active_outage=active_outage is not None,
                 active_outage_id=active_outage.id if active_outage else None,
                 active_outage_status=active_outage.status if active_outage else None,
+                active_outage_reported_at=active_outage.reported_at if active_outage else None,
+                active_outage_assumed_at=active_outage.assumed_at if active_outage else None,
+                active_outage_dispatched_at=active_outage.dispatched_at if active_outage else None,
+                active_outage_policy_version=(
+                    active_outage.scoring_policy_version if active_outage else "v1.0"
+                ),
+                active_outage_breakdown=(
+                    active_outage.criticality_breakdown_json
+                    if (active_outage and active_outage.criticality_breakdown_json)
+                    else lead_breakdown
+                ),
                 structures=struct_outs,
             )
         )
