@@ -1,13 +1,16 @@
 import { useState, type ChangeEvent } from "react";
 import { apiRequest } from "../../api/client";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { CsvImportCommitResult, CsvImportPreviewResult } from "../../types";
 
 export function ImportCsvTab() {
+  const [fileName, setFileName] = useState("");
   const [rawCsv, setRawCsv] = useState("");
   const [preview, setPreview] = useState<CsvImportPreviewResult | null>(null);
   const [commitResult, setCommitResult] = useState<CsvImportCommitResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -15,6 +18,7 @@ export function ImportCsvTab() {
     setError(null);
     setPreview(null);
     setCommitResult(null);
+    setFileName(file.name);
     const text = await file.text();
     setRawCsv(text);
   };
@@ -58,6 +62,23 @@ export function ImportCsvTab() {
 
   return (
     <div className="space-y-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Confirmar importação de CSV"
+        description={
+          preview
+            ? `Arquivo "${fileName || "CSV"}": importar ${preview.valid_rows} linha(s) válida(s) e ignorar ${preview.invalid_rows} inválida(s)?`
+            : ""
+        }
+        confirmLabel="Confirmar importação"
+        tone="primary"
+        busy={busy}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={async () => {
+          setConfirmOpen(false);
+          await runCommit();
+        }}
+      />
       <div>
         <h3 className="text-base font-bold text-slate-900">Importar CSV Anonimizado</h3>
         <p className="mt-1 text-xs text-slate-600">
@@ -87,7 +108,7 @@ export function ImportCsvTab() {
           disabled={
             !preview || preview.valid_rows === 0 || preview.pii_columns_detected.length > 0 || busy
           }
-          onClick={() => void runCommit()}
+          onClick={() => setConfirmOpen(true)}
           className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
         >
           Confirmar Importação

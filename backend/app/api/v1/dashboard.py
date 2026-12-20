@@ -5,9 +5,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.v1.outages import mask_phone
 from app.core.rbac import require_roles
 from app.db.session import get_db
 from app.models.entities import (
+    ACTIVE_OUTAGE_STATUSES,
     ActivityType,
     ConsumerUnit,
     GeneratorType,
@@ -42,7 +44,7 @@ async def get_criticality_ranking(
     limit: int = Query(default=500, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_roles([UserRole.OPERADOR_CERPA, UserRole.ADMIN_COOP])),
+    current_user: User = Depends(require_roles([UserRole.OPERADOR_CERPA, UserRole.ADMIN_COOP])),
 ) -> DashboardSummary:
     stmt = select(ConsumerUnit).options(
         selectinload(ConsumerUnit.structures),
@@ -56,9 +58,7 @@ async def get_criticality_ranking(
     units = (await db.execute(stmt)).scalars().all()
     active_outages_rows = (
         await db.execute(
-            select(OutageReport).where(
-                OutageReport.status.in_([OutageStatus.OPEN, OutageStatus.DISPATCHED])
-            )
+            select(OutageReport).where(OutageReport.status.in_(ACTIVE_OUTAGE_STATUSES))
         )
     ).scalars().all()
     outage_by_unit = {o.consumer_unit_id: o for o in active_outages_rows}
@@ -119,7 +119,11 @@ async def get_criticality_ranking(
                 property_name=unit.property_name,
                 region_feeder=unit.region_feeder,
                 producer_name=unit.owner.full_name if unit.owner else "",
-                producer_phone=unit.owner.phone if unit.owner else "",
+                producer_phone=(
+                    mask_phone(unit.owner.phone)
+                    if (unit.owner and current_user.role == UserRole.OPERADOR_CERPA)
+                    else (unit.owner.phone if unit.owner else "")
+                ),
                 latitude=unit.latitude,
                 longitude=unit.longitude,
                 has_generator=unit.has_generator,

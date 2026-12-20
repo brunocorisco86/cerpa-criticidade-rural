@@ -240,7 +240,7 @@ async def upsert_setting(
         validation_error = validate_setting_value(setting_key, value_to_store)
         if validation_error is not None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=validation_error,
             )
 

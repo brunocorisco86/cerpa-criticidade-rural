@@ -1,18 +1,25 @@
 import { apiRequest } from "../api/client";
 
+export type OfflineItemState = "PENDING" | "SENDING" | "FAILED";
+
 export interface QueuedOutage {
   consumer_unit_id: number;
+  property_name?: string;
   severity_note: string;
   client_event_id: string;
   queued_at: string;
+  state: OfflineItemState;
+  last_error?: string | null;
 }
 
 const QUEUE_KEY = "cerpa_offline_outage_queue_v1";
 
-function readQueue(): QueuedOutage[] {
+export function readOutageQueue(): QueuedOutage[] {
   try {
     const raw = localStorage.getItem(QUEUE_KEY);
-    return raw ? (JSON.parse(raw) as QueuedOutage[]) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as QueuedOutage[];
+    return parsed.map((item) => ({ ...item, state: item.state || "PENDING" }));
   } catch {
     return [];
   }
@@ -30,21 +37,33 @@ export function generateClientEventId(): string {
 }
 
 export function getPendingOutageCount(): number {
-  return readQueue().length;
+  return readOutageQueue().length;
 }
 
-export function enqueueOutage(item: Omit<QueuedOutage, "queued_at">): QueuedOutage {
-  const existing = readQueue();
-  if (existing.some((q) => q.consumer_unit_id === item.consumer_unit_id)) {
-    return existing.find((q) => q.consumer_unit_id === item.consumer_unit_id)!;
-  }
-  const entry: QueuedOutage = { ...item, queued_at: new Date().toISOString() };
+export function enqueueOutage(
+  item: Omit<QueuedOutage, "queued_at" | "state" | "last_error">
+): QueuedOutage {
+  const existing = readOutageQueue();
+  const match = existing.find((q) => q.consumer_unit_id === item.consumer_unit_id);
+  if (match) return match;
+  const entry: QueuedOutage = {
+    ...item,
+    queued_at: new Date().toISOString(),
+    state: "PENDING",
+    last_error: null
+  };
   writeQueue([...existing, entry]);
   return entry;
 }
 
+export function removeQueuedOutage(clientEventId: string): QueuedOutage[] {
+  const updated = readOutageQueue().filter((item) => item.client_event_id !== clientEventId);
+  writeQueue(updated);
+  return updated;
+}
+
 export async function flushOutageQueue(): Promise<{ sent: number; remaining: number }> {
-  const queue = readQueue();
+  const queue = readOutageQueue();
   if (queue.length === 0 || (typeof navigator !== "undefined" && !navigator.onLine)) {
     return { sent: 0, remaining: queue.length };
   }
@@ -62,8 +81,12 @@ export async function flushOutageQueue(): Promise<{ sent: number; remaining: num
         })
       });
       sent += 1;
-    } catch {
-      remaining.push(item);
+    } catch (err) {
+      remaining.push({
+        ...item,
+        state: "FAILED",
+        last_error: err instanceof Error ? err.message : "Falha de conexão"
+      });
     }
   }
   writeQueue(remaining);

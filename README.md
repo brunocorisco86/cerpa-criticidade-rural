@@ -30,27 +30,29 @@ cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 ruff check .
-pytest
+APP_ENV=test pytest -q
 ```
+> Valores aceitos para `APP_ENV`: `production`, `development` ou `test`. Em `production`, `DATABASE_URL` (PostgreSQL), `JWT_SECRET_KEY` (≥ 32 chars) e `CORS_ORIGINS` explícito são obrigatórios.
 
-### Frontend (PWA)
+### Frontend (PWA em `/cerpa/`)
 ```bash
 cd frontend
 npm install
 npm run typecheck
-npm run build
+# Build oficial para publicação em /cerpa/ (inclui verify-pwa-subpath.mjs)
+npm run build:subpath
 ```
 
 ## Deploy na VPS (PoC <= 128MB RAM)
-1. Copie `.env.example` para `.env` e preencha valores fortes (nunca commite `.env`).
-2. Crie o banco e usuário no PostgreSQL existente da VPS.
+1. Copie `.env.example` para `.env` (`chmod 600`) e preencha valores fortes (nunca commite `.env`).
+2. Crie o banco `cerpa_db` e usuário `cerpa_user` no PostgreSQL existente (`hermes-db`).
 3. Suba a API limitada a 128MB RAM:
    ```bash
    docker compose up -d --build
    ```
-4. Rode migrations e seed inicial (uma vez):
+4. Rode migrations e seed em container descartável (evita compartilhar os 128MB com o Uvicorn):
    ```bash
-   docker compose exec api alembic upgrade head
-   docker compose exec api python -m scripts.seed
+   docker compose run --rm --no-deps api alembic upgrade head
+   docker compose run --rm --no-deps api python -m scripts.seed
    ```
-5. Gere o build estático do frontend e aponte o bloco de `Caddyfile.snippet` no Caddy já existente na VPS.
+5. Gere o build estático para `/cerpa/` com `npm run build:subpath`, copie `frontend/dist/` para `/root/projetos/whisperzap/portal/cerpa` e inclua o bloco de `Caddyfile.snippet` no `Caddyfile` da VPS.

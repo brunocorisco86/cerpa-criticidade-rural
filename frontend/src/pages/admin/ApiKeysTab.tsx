@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiRequest } from "../../api/client";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 
 interface ApiKeyItem {
   id: number;
@@ -20,6 +21,13 @@ export function ApiKeysTab() {
   const [name, setName] = useState("");
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: "danger" | "warning";
+    run: () => Promise<void>;
+  } | null>(null);
 
   const loadKeys = useCallback(async () => {
     setError(null);
@@ -76,6 +84,19 @@ export function ApiKeysTab() {
 
   return (
     <div className="space-y-4">
+      <ConfirmDialog
+        open={pendingAction !== null}
+        title={pendingAction?.title ?? ""}
+        description={pendingAction?.description ?? ""}
+        confirmLabel={pendingAction?.confirmLabel ?? "Confirmar"}
+        tone={pendingAction?.tone ?? "warning"}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={async () => {
+          const action = pendingAction;
+          setPendingAction(null);
+          if (action) await action.run();
+        }}
+      />
       <form
         onSubmit={handleCreate}
         className="flex flex-wrap gap-2 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
@@ -127,7 +148,15 @@ export function ApiKeysTab() {
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => void rotateKey(k.id)}
+                onClick={() =>
+                  setPendingAction({
+                    title: "Rotacionar API Key",
+                    description: `A chave atual de "${k.name}" deixará de funcionar imediatamente nos ERPs conectados. Confirmar rotação?`,
+                    confirmLabel: "Confirmar rotação",
+                    tone: "warning",
+                    run: () => rotateKey(k.id)
+                  })
+                }
                 className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Rotacionar
@@ -135,7 +164,15 @@ export function ApiKeysTab() {
               {k.is_active && (
                 <button
                   type="button"
-                  onClick={() => void revokeKey(k.id)}
+                  onClick={() =>
+                    setPendingAction({
+                      title: "Revogar API Key",
+                      description: `Revogar "${k.name}" bloqueia todas as sincronizações que usam esta chave. Confirmar?`,
+                      confirmLabel: "Revogar chave",
+                      tone: "danger",
+                      run: () => revokeKey(k.id)
+                    })
+                  }
                   className="rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-700"
                 >
                   Revogar

@@ -57,9 +57,19 @@ class StructureStatus(enum.StrEnum):
 
 class OutageStatus(enum.StrEnum):
     OPEN = "OPEN"
+    ASSUMED = "ASSUMED"
     DISPATCHED = "DISPATCHED"
     RESOLVED = "RESOLVED"
+    REOPENED = "REOPENED"
     CANCELLED = "CANCELLED"
+
+
+ACTIVE_OUTAGE_STATUSES = (
+    OutageStatus.OPEN,
+    OutageStatus.ASSUMED,
+    OutageStatus.DISPATCHED,
+    OutageStatus.REOPENED,
+)
 
 
 class NotificationChannel(enum.StrEnum):
@@ -193,6 +203,10 @@ class OutageReport(Base):
     reported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )
+    assigned_to_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    assumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     producer_restored_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -201,6 +215,8 @@ class OutageReport(Base):
     resolved_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    resolution_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     client_event_id: Mapped[str | None] = mapped_column(
         String(64), unique=True, index=True, nullable=True
     )

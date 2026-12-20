@@ -1,4 +1,5 @@
 from app.models.entities import (
+    ACTIVE_OUTAGE_STATUSES,
     ActivityType,
     AuditLog,
     ConsumerUnit,
@@ -28,6 +29,7 @@ from app.models.entities import (
 )
 
 __all__ = [
+    "ACTIVE_OUTAGE_STATUSES",
     "ActivityType",
     "AuditLog",
     "ConsumerUnit",

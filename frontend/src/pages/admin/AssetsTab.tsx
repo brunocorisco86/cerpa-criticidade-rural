@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiRequest } from "../../api/client";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { ElectricalAsset, SystemSetting } from "../../types";
 
 const ASSET_LABELS: Record<ElectricalAsset["asset_type"], string> = {
@@ -25,6 +26,7 @@ export function AssetsTab() {
   const [lng, setLng] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ElectricalAsset | null>(null);
 
   const loadData = useCallback(async () => {
     setError(null);
@@ -99,6 +101,23 @@ export function AssetsTab() {
 
   return (
     <div className="space-y-4">
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Remover POI elétrico"
+        description={
+          pendingDelete
+            ? `Remover ${pendingDelete.code} — ${pendingDelete.name} do mapa e da correlação de clusters?`
+            : ""
+        }
+        confirmLabel="Remover POI"
+        tone="danger"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async () => {
+          const item = pendingDelete;
+          setPendingDelete(null);
+          if (item) await handleDelete(item.id);
+        }}
+      />
       <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
         <h3 className="text-sm font-bold text-slate-900">
           Regras de Correlação de Clusters (Haversine)
@@ -212,7 +231,7 @@ export function AssetsTab() {
               </div>
               <button
                 type="button"
-                onClick={() => void handleDelete(a.id)}
+                onClick={() => setPendingDelete(a)}
                 className="rounded-lg border border-red-300 px-3 py-1 font-semibold text-red-700 hover:bg-red-50"
               >
                 Remover

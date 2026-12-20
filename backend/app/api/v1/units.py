@@ -7,9 +7,9 @@ from app.core.audit import record_audit
 from app.core.rbac import get_current_user
 from app.db.session import get_db
 from app.models.entities import (
+    ACTIVE_OUTAGE_STATUSES,
     ConsumerUnit,
     OutageReport,
-    OutageStatus,
     ProductionStructure,
     User,
     UserRole,
@@ -85,7 +85,7 @@ async def list_units(
     active_rows = (
         await db.execute(
             select(OutageReport.id, OutageReport.consumer_unit_id).where(
-                OutageReport.status.in_([OutageStatus.OPEN, OutageStatus.DISPATCHED])
+                OutageReport.status.in_(ACTIVE_OUTAGE_STATUSES)
             )
         )
     ).all()
@@ -199,7 +199,7 @@ async def update_unit(
         await db.execute(
             select(OutageReport.id).where(
                 OutageReport.consumer_unit_id == unit.id,
-                OutageReport.status.in_([OutageStatus.OPEN, OutageStatus.DISPATCHED]),
+                OutageReport.status.in_(ACTIVE_OUTAGE_STATUSES),
             )
         )
     ).first()

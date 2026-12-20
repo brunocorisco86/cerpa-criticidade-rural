@@ -9,6 +9,7 @@ from app.core.audit import record_audit
 from app.core.rbac import get_current_user, require_roles
 from app.db.session import get_db
 from app.models.entities import (
+    ACTIVE_OUTAGE_STATUSES,
     ConsumerUnit,
     OutageReport,
     OutageStatus,
@@ -17,6 +18,7 @@ from app.models.entities import (
     UserRole,
 )
 from app.schemas.api import (
+    OutageContactOut,
     OutageCreate,
     OutageOut,
     OutageStatusUpdate,
@@ -41,7 +43,20 @@ def _compute_duration_minutes(reported_at: datetime, ended_at: datetime) -> int:
     return max(0, int(round(delta.total_seconds() / 60)))
 
 
-def _to_outage_out(report: OutageReport, unit: ConsumerUnit) -> OutageOut:
+def mask_phone(phone: str | None) -> str:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(digits) < 4:
+        return "••••"
+    return f"••••-{digits[-4:]}"
+
+
+def _to_outage_out(
+    report: OutageReport,
+    unit: ConsumerUnit,
+    *,
+    mask_contact: bool = False,
+) -> OutageOut:
+    raw_phone = unit.owner.phone if unit.owner else ""
     return OutageOut(
         id=report.id,
         consumer_unit_id=report.consumer_unit_id,
@@ -49,7 +64,7 @@ def _to_outage_out(report: OutageReport, unit: ConsumerUnit) -> OutageOut:
         property_name=unit.property_name,
         region_feeder=unit.region_feeder,
         producer_name=unit.owner.full_name if unit.owner else "",
-        producer_phone=unit.owner.phone if unit.owner else "",
+        producer_phone=mask_phone(raw_phone) if mask_contact else raw_phone,
         has_generator=unit.has_generator,
         status=report.status,
         severity_note=report.severity_note,
@@ -57,9 +72,13 @@ def _to_outage_out(report: OutageReport, unit: ConsumerUnit) -> OutageOut:
         scoring_policy_version=report.scoring_policy_version,
         criticality_breakdown_json=report.criticality_breakdown_json,
         reported_at=report.reported_at,
+        assigned_to_user_id=report.assigned_to_user_id,
+        assumed_at=report.assumed_at,
         dispatched_at=report.dispatched_at,
         producer_restored_at=report.producer_restored_at,
         resolved_at=report.resolved_at,
+        resolution_reason=report.resolution_reason,
+        reopened_at=report.reopened_at,
         duration_minutes=report.duration_minutes,
         client_event_id=report.client_event_id,
     )
@@ -75,13 +94,14 @@ async def list_outages(
         selectinload(OutageReport.consumer_unit).selectinload(ConsumerUnit.owner)
     )
     if active_only:
-        stmt = stmt.where(OutageReport.status.in_([OutageStatus.OPEN, OutageStatus.DISPATCHED]))
+        stmt = stmt.where(OutageReport.status.in_(ACTIVE_OUTAGE_STATUSES))
     if current_user.role == UserRole.PRODUTOR:
         stmt = stmt.join(ConsumerUnit).where(ConsumerUnit.user_id == current_user.id)
 
     stmt = stmt.order_by(OutageReport.criticality_snapshot.desc(), OutageReport.reported_at.asc())
     reports = (await db.execute(stmt)).scalars().all()
-    return [_to_outage_out(r, r.consumer_unit) for r in reports]
+    should_mask = current_user.role == UserRole.OPERADOR_CERPA
+    return [_to_outage_out(r, r.consumer_unit, mask_contact=should_mask) for r in reports]
 
 
 @router.post("", response_model=OutageOut, status_code=status.HTTP_201_CREATED)
@@ -128,7 +148,7 @@ async def report_outage(
         await db.execute(
             select(OutageReport).where(
                 OutageReport.consumer_unit_id == unit.id,
-                OutageReport.status.in_([OutageStatus.OPEN, OutageStatus.DISPATCHED]),
+                OutageReport.status.in_(ACTIVE_OUTAGE_STATUSES),
             )
         )
     ).scalar_one_or_none()
@@ -267,6 +287,69 @@ async def producer_restore_outage(
     return _to_outage_out(report, report.consumer_unit)
 
 
+_ALLOWED_TRANSITIONS: dict[OutageStatus, set[OutageStatus]] = {
+    OutageStatus.OPEN: {
+        OutageStatus.ASSUMED,
+        OutageStatus.DISPATCHED,
+        OutageStatus.RESOLVED,
+        OutageStatus.CANCELLED,
+    },
+    OutageStatus.ASSUMED: {
+        OutageStatus.DISPATCHED,
+        OutageStatus.RESOLVED,
+        OutageStatus.CANCELLED,
+    },
+    OutageStatus.DISPATCHED: {
+        OutageStatus.RESOLVED,
+        OutageStatus.CANCELLED,
+    },
+    OutageStatus.REOPENED: {
+        OutageStatus.ASSUMED,
+        OutageStatus.DISPATCHED,
+        OutageStatus.RESOLVED,
+        OutageStatus.CANCELLED,
+    },
+    OutageStatus.RESOLVED: {OutageStatus.REOPENED},
+    OutageStatus.CANCELLED: {OutageStatus.REOPENED},
+}
+
+
+@router.get("/{outage_id}/contact", response_model=OutageContactOut)
+async def get_outage_contact(
+    outage_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles([UserRole.OPERADOR_CERPA, UserRole.ADMIN_COOP])),
+) -> OutageContactOut:
+    """Reveal unmasked producer phone on explicit operator request with audit trail."""
+    report = (
+        await db.execute(
+            select(OutageReport)
+            .options(selectinload(OutageReport.consumer_unit).selectinload(ConsumerUnit.owner))
+            .where(OutageReport.id == outage_id)
+        )
+    ).scalar_one_or_none()
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chamado não encontrado.")
+
+    unit = report.consumer_unit
+    await record_audit(
+        db,
+        actor_user_id=current_user.id,
+        action="OUTAGE_CONTACT_VIEWED",
+        resource_type="outage_report",
+        resource_id=report.id,
+        details={"uc_code": unit.uc_code},
+    )
+    await db.commit()
+    return OutageContactOut(
+        outage_id=report.id,
+        uc_code=unit.uc_code,
+        property_name=unit.property_name,
+        producer_name=unit.owner.full_name if unit.owner else "",
+        producer_phone=unit.owner.phone if unit.owner else "",
+    )
+
+
 @router.patch("/{outage_id}/status", response_model=OutageOut)
 async def update_outage_status(
     outage_id: int,
@@ -284,16 +367,41 @@ async def update_outage_status(
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chamado não encontrado.")
 
+    previous_status = report.status
+    if payload.status not in _ALLOWED_TRANSITIONS.get(previous_status, set()):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Transição inválida de {previous_status.value} para {payload.status.value}.",
+        )
+
+    reason = (payload.reason or payload.severity_note or "").strip()
+    if payload.status in (OutageStatus.RESOLVED, OutageStatus.REOPENED) and len(reason) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Informe um motivo (mínimo 3 caracteres) para resolver ou reabrir o chamado.",
+        )
+
     now = datetime.now(UTC)
     report.status = payload.status
     if payload.severity_note is not None:
         report.severity_note = payload.severity_note
-    if payload.status == OutageStatus.DISPATCHED and report.dispatched_at is None:
-        report.dispatched_at = now
+    if payload.status == OutageStatus.ASSUMED:
+        report.assigned_to_user_id = current_user.id
+        report.assumed_at = now
+    if payload.status == OutageStatus.DISPATCHED:
+        if report.assigned_to_user_id is None:
+            report.assigned_to_user_id = current_user.id
+        if report.dispatched_at is None:
+            report.dispatched_at = now
     if payload.status in (OutageStatus.RESOLVED, OutageStatus.CANCELLED):
         report.resolved_at = now
         report.resolved_by_user_id = current_user.id
+        report.resolution_reason = reason or report.resolution_reason
         report.duration_minutes = _compute_duration_minutes(report.reported_at, now)
+    if payload.status == OutageStatus.REOPENED:
+        report.reopened_at = now
+        report.resolved_at = None
+        report.resolution_reason = reason
 
     await record_audit(
         db,
@@ -301,8 +409,14 @@ async def update_outage_status(
         action="OUTAGE_STATUS_UPDATED",
         resource_type="outage_report",
         resource_id=report.id,
-        details={"status": report.status.value, "duration_minutes": report.duration_minutes},
+        details={
+            "previous_status": previous_status.value,
+            "new_status": report.status.value,
+            "reason": reason or None,
+            "duration_minutes": report.duration_minutes,
+        },
     )
     await db.commit()
     await db.refresh(report)
-    return _to_outage_out(report, report.consumer_unit)
+    should_mask = current_user.role == UserRole.OPERADOR_CERPA
+    return _to_outage_out(report, report.consumer_unit, mask_contact=should_mask)

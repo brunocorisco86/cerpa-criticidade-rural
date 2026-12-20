@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../../api/client";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ScoreBadge } from "../../components/ScoreBadge";
 import type { ActivityType, DashboardSummary, GeneratorType, OutageStatus } from "../../types";
 import { ClustersTab } from "./ClustersTab";
 import { HistoryTab } from "./HistoryTab";
 import type { MapFocusTarget } from "./PropertyMap";
+
+const STATUS_BADGE: Record<string, string> = {
+  OPEN: "SEM ENERGIA",
+  ASSUMED: "ASSUMIDO",
+  DISPATCHED: "EM DESPACHO",
+  REOPENED: "REABERTO"
+};
 
 export function CerpaDashboardPage() {
   const [tab, setTab] = useState<"ranking" | "clusters" | "history">("ranking");
@@ -16,6 +24,17 @@ export function CerpaDashboardPage() {
   const [regionFilter, setRegionFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [revealedContacts, setRevealedContacts] = useState<Record<number, string>>({});
+  const [pendingTransition, setPendingTransition] = useState<{
+    outageId: number;
+    ucCode: string;
+    propertyName: string;
+    nextStatus: OutageStatus;
+    title: string;
+    confirmLabel: string;
+    requireReason: boolean;
+    tone: "primary" | "warning" | "danger";
+  } | null>(null);
 
   const loadRanking = useCallback(async () => {
     setLoading(true);
@@ -40,11 +59,11 @@ export function CerpaDashboardPage() {
     void loadRanking();
   }, [loadRanking]);
 
-  const updateOutage = async (outageId: number, status: OutageStatus) => {
+  const updateOutage = async (outageId: number, status: OutageStatus, reason?: string) => {
     try {
       await apiRequest(`/outages/${outageId}/status`, {
         method: "PATCH",
-        body: JSON.stringify({ status })
+        body: JSON.stringify({ status, reason: reason || undefined })
       });
       await loadRanking();
     } catch (err) {
@@ -52,8 +71,40 @@ export function CerpaDashboardPage() {
     }
   };
 
+  const revealContact = async (outageId: number) => {
+    try {
+      const data = await apiRequest<{ producer_phone: string }>(`/outages/${outageId}/contact`);
+      setRevealedContacts((prev) => ({
+        ...prev,
+        [outageId]: data.producer_phone || "Não informado"
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao consultar contato.");
+    }
+  };
+
   return (
     <div className="space-y-5 pb-12">
+      <ConfirmDialog
+        open={pendingTransition !== null}
+        title={pendingTransition?.title ?? ""}
+        description={
+          pendingTransition
+            ? `UC ${pendingTransition.ucCode} — ${pendingTransition.propertyName}`
+            : ""
+        }
+        confirmLabel={pendingTransition?.confirmLabel ?? "Confirmar"}
+        requireReason={pendingTransition?.requireReason ?? false}
+        tone={pendingTransition?.tone ?? "primary"}
+        reasonLabel="Motivo operacional"
+        reasonPlaceholder="Ex.: religador fechado, energia restabelecida na linha..."
+        onCancel={() => setPendingTransition(null)}
+        onConfirm={async (reason) => {
+          const item = pendingTransition;
+          setPendingTransition(null);
+          if (item) await updateOutage(item.outageId, item.nextStatus, reason);
+        }}
+      />
       <div className="flex gap-2">
         <button
           type="button"
@@ -188,13 +239,26 @@ export function CerpaDashboardPage() {
                     <span className="text-base font-bold text-slate-900">{item.property_name}</span>
                     {item.has_active_outage && (
                       <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">
-                        {item.active_outage_status === "DISPATCHED" ? "EM DESPACHO" : "SEM ENERGIA"}
+                        {STATUS_BADGE[item.active_outage_status || "OPEN"] || "SEM ENERGIA"}
                       </span>
                     )}
                   </div>
                   <p className="text-xs text-slate-600">
                     UC {item.uc_code} • {item.region_feeder || "Sem alimentador"} •{" "}
-                    {item.producer_name} ({item.producer_phone || "s/ telefone"})
+                    {item.producer_name} (
+                    {item.active_outage_id && revealedContacts[item.active_outage_id]
+                      ? revealedContacts[item.active_outage_id]
+                      : item.producer_phone || "s/ telefone"}
+                    )
+                    {item.active_outage_id && !revealedContacts[item.active_outage_id] && (
+                      <button
+                        type="button"
+                        onClick={() => void revealContact(item.active_outage_id!)}
+                        className="ml-2 font-semibold text-teal-700 underline hover:text-teal-900"
+                      >
+                        Ver contato
+                      </button>
+                    )}
                   </p>
                   {item.latitude !== null && item.longitude !== null && (
                     <button
@@ -216,21 +280,68 @@ export function CerpaDashboardPage() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <ScoreBadge score={item.criticality_score} hasOutage={item.has_active_outage} />
-                  {item.active_outage_id && item.active_outage_status === "OPEN" && (
-                    <button
-                      type="button"
-                      onClick={() => void updateOutage(item.active_outage_id!, "DISPATCHED")}
-                      className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
-                    >
-                      Despachar
-                    </button>
-                  )}
+                  {item.active_outage_id &&
+                    (item.active_outage_status === "OPEN" ||
+                      item.active_outage_status === "REOPENED") && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingTransition({
+                            outageId: item.active_outage_id!,
+                            ucCode: item.uc_code,
+                            propertyName: item.property_name,
+                            nextStatus: "ASSUMED",
+                            title: "Assumir atendimento do chamado",
+                            confirmLabel: "Assumir",
+                            requireReason: false,
+                            tone: "primary"
+                          })
+                        }
+                        className="rounded-xl bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800"
+                      >
+                        Assumir
+                      </button>
+                    )}
+                  {item.active_outage_id &&
+                    (item.active_outage_status === "OPEN" ||
+                      item.active_outage_status === "ASSUMED" ||
+                      item.active_outage_status === "REOPENED") && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingTransition({
+                            outageId: item.active_outage_id!,
+                            ucCode: item.uc_code,
+                            propertyName: item.property_name,
+                            nextStatus: "DISPATCHED",
+                            title: "Confirmar despacho de equipe",
+                            confirmLabel: "Despachar equipe",
+                            requireReason: false,
+                            tone: "warning"
+                          })
+                        }
+                        className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                      >
+                        Despachar
+                      </button>
+                    )}
                   {item.active_outage_id && (
                     <button
                       type="button"
-                      onClick={() => void updateOutage(item.active_outage_id!, "RESOLVED")}
+                      onClick={() =>
+                        setPendingTransition({
+                          outageId: item.active_outage_id!,
+                          ucCode: item.uc_code,
+                          propertyName: item.property_name,
+                          nextStatus: "RESOLVED",
+                          title: "Confirmar resolução do chamado",
+                          confirmLabel: "Resolver chamado",
+                          requireReason: true,
+                          tone: "primary"
+                        })
+                      }
                       className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
                     >
                       Resolver

@@ -164,7 +164,16 @@ class OutageCreate(BaseModel):
 
 class OutageStatusUpdate(BaseModel):
     status: OutageStatus
+    reason: str | None = Field(default=None, max_length=255)
     severity_note: str | None = Field(default=None, max_length=500)
+
+
+class OutageContactOut(BaseModel):
+    outage_id: int
+    uc_code: str
+    property_name: str
+    producer_name: str
+    producer_phone: str
 
 
 class ProducerRestoreRequest(BaseModel):
@@ -188,9 +197,13 @@ class OutageOut(BaseModel):
     scoring_policy_version: str = "v1.0"
     criticality_breakdown_json: dict[str, Any] | None = None
     reported_at: datetime
+    assigned_to_user_id: int | None = None
+    assumed_at: datetime | None = None
     dispatched_at: datetime | None
     producer_restored_at: datetime | None = None
     resolved_at: datetime | None
+    resolution_reason: str | None = None
+    reopened_at: datetime | None = None
     duration_minutes: int | None = None
     client_event_id: str | None = None
 

@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.telemetry import telemetry
 from app.db.session import get_db
-from app.models.entities import ConsumerUnit, NotificationOutbox, OutageReport, OutageStatus
+from app.models.entities import (
+    ACTIVE_OUTAGE_STATUSES,
+    ConsumerUnit,
+    NotificationOutbox,
+    OutageReport,
+)
 
 router = APIRouter(tags=["metrics"])
 
@@ -19,7 +24,7 @@ async def prometheus_metrics(db: AsyncSession = Depends(get_db)) -> PlainTextRes
     active_outages = (
         await db.execute(
             select(func.count(OutageReport.id)).where(
-                OutageReport.status.in_([OutageStatus.OPEN, OutageStatus.DISPATCHED])
+                OutageReport.status.in_(ACTIVE_OUTAGE_STATUSES)
             )
         )
     ).scalar_one()

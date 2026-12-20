@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiRequest } from "../../api/client";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ScoreBadge } from "../../components/ScoreBadge";
 import {
   enqueueOutage,
   flushOutageQueue,
   generateClientEventId,
-  getPendingOutageCount
+  readOutageQueue,
+  removeQueuedOutage,
+  type QueuedOutage
 } from "../../offline/outageQueue";
 import type {
   ActivityType,
@@ -32,7 +35,15 @@ export function ProducerPage() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pendingOffline, setPendingOffline] = useState<number>(() => getPendingOutageCount());
+  const [queuedItems, setQueuedItems] = useState<QueuedOutage[]>(() => readOutageQueue());
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [pendingAction, setPendingAction] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: "danger" | "primary" | "warning";
+    run: () => Promise<void>;
+  } | null>(null);
 
   // New UC form
   const [ucCode, setUcCode] = useState("");
@@ -71,19 +82,25 @@ export function ProducerPage() {
     void loadUnits();
   }, [loadUnits]);
 
-  useEffect(() => {
-    const syncQueue = async () => {
+  const syncQueue = useCallback(async () => {
+    setSyncingQueue(true);
+    try {
       const res = await flushOutageQueue();
-      setPendingOffline(res.remaining);
+      setQueuedItems(readOutageQueue());
       if (res.sent > 0) {
-        setMessage(`${res.sent} alerta(s) offline enviado(s) automaticamente!`);
+        setMessage(`${res.sent} alerta(s) offline enviado(s) com sucesso!`);
         await loadUnits();
       }
-    };
+    } finally {
+      setSyncingQueue(false);
+    }
+  }, [loadUnits]);
+
+  useEffect(() => {
     void syncQueue();
     window.addEventListener("online", syncQueue);
     return () => window.removeEventListener("online", syncQueue);
-  }, [loadUnits]);
+  }, [syncQueue]);
 
   const captureGps = () => {
     if (!navigator.geolocation) {
@@ -172,14 +189,19 @@ export function ProducerPage() {
     }
   };
 
-  const reportOutage = async (unitId: number) => {
+  const reportOutage = async (unit: ConsumerUnit) => {
     setError(null);
     setMessage(null);
     const clientEventId = generateClientEventId();
     const note = "Registrado pelo produtor via PWA";
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      enqueueOutage({ consumer_unit_id: unitId, severity_note: note, client_event_id: clientEventId });
-      setPendingOffline(getPendingOutageCount());
+      enqueueOutage({
+        consumer_unit_id: unit.id,
+        property_name: `${unit.property_name} (${unit.uc_code})`,
+        severity_note: note,
+        client_event_id: clientEventId
+      });
+      setQueuedItems(readOutageQueue());
       setMessage("Sem sinal: alerta salvo na fila offline e será enviado automaticamente.");
       return;
     }
@@ -187,17 +209,22 @@ export function ProducerPage() {
       await apiRequest("/outages", {
         method: "POST",
         body: JSON.stringify({
-          consumer_unit_id: unitId,
+          consumer_unit_id: unit.id,
           severity_note: note,
           client_event_id: clientEventId
         })
       });
-      setMessage("Queda de energia registrada! A equipe CERPA já foi sinalizada.");
+      setMessage("Queda de energia recebida pela CERPA!");
       await loadUnits();
     } catch {
-      enqueueOutage({ consumer_unit_id: unitId, severity_note: note, client_event_id: clientEventId });
-      setPendingOffline(getPendingOutageCount());
-      setMessage("Falha de conexão: alerta salvo na fila offline para reenvio automático.");
+      enqueueOutage({
+        consumer_unit_id: unit.id,
+        property_name: `${unit.property_name} (${unit.uc_code})`,
+        severity_note: note,
+        client_event_id: clientEventId
+      });
+      setQueuedItems(readOutageQueue());
+      setMessage("Falha de conexão: alerta salvo na fila offline para reenvio.");
     }
   };
 
@@ -218,18 +245,78 @@ export function ProducerPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 pb-20">
-      {pendingOffline > 0 && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-          {pendingOffline} alerta(s) aguardando sinal — envio automático ao reconectar.
+      <ConfirmDialog
+        open={pendingAction !== null}
+        title={pendingAction?.title ?? ""}
+        description={pendingAction?.description ?? ""}
+        confirmLabel={pendingAction?.confirmLabel ?? "Confirmar"}
+        tone={pendingAction?.tone ?? "primary"}
+        onCancel={() => setPendingAction(null)}
+        onConfirm={async () => {
+          const action = pendingAction;
+          setPendingAction(null);
+          if (action) await action.run();
+        }}
+      />
+
+      {queuedItems.length > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold">
+              {queuedItems.length} alerta(s) na fila offline aguardando envio
+            </span>
+            <button
+              type="button"
+              disabled={syncingQueue}
+              onClick={() => void syncQueue()}
+              className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+            >
+              {syncingQueue ? "Enviando..." : "Tentar enviar agora"}
+            </button>
+          </div>
+          {queuedItems.map((item) => (
+            <div
+              key={item.client_event_id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/80 px-3 py-2"
+            >
+              <div>
+                <p className="font-semibold text-slate-900">
+                  {item.property_name || `UC #${item.consumer_unit_id}`}
+                </p>
+                <p className="text-[11px] text-amber-800">
+                  Status: {item.state === "FAILED" ? "Falhou — tentar novamente" : "Aguardando sinal"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQueuedItems(removeQueuedOutage(item.client_event_id))}
+                className="rounded-lg border border-amber-400 px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                Descartar
+              </button>
+            </div>
+          ))}
         </div>
       )}
       {message && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
+        >
           {message}
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+        >
           {error}
         </div>
       )}
@@ -266,7 +353,15 @@ export function ProducerPage() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => void reportOutage(unit.id)}
+                  onClick={() =>
+                    setPendingAction({
+                      title: "Confirmar falta de energia",
+                      description: `Deseja abrir um chamado de falta de energia para ${unit.property_name} (UC ${unit.uc_code})?`,
+                      confirmLabel: "Sim, estou sem energia",
+                      tone: "danger",
+                      run: () => reportOutage(unit)
+                    })
+                  }
                   className="mt-4 w-full rounded-xl bg-red-600 px-4 py-4 text-base font-extrabold text-white shadow-md transition hover:bg-red-700 active:scale-[0.98]"
                 >
                   ⚡ Estou sem energia
@@ -276,7 +371,15 @@ export function ProducerPage() {
               {unit.has_active_outage && unit.active_outage_id !== null && (
                 <button
                   type="button"
-                  onClick={() => void confirmPowerRestored(unit.active_outage_id!)}
+                  onClick={() =>
+                    setPendingAction({
+                      title: "Confirmar retorno de energia",
+                      description: `Confirmar que a energia voltou em ${unit.property_name} (UC ${unit.uc_code})? Isso encerrará o chamado aberto.`,
+                      confirmLabel: "Sim, energia voltou",
+                      tone: "primary",
+                      run: () => confirmPowerRestored(unit.active_outage_id!)
+                    })
+                  }
                   className="mt-2 w-full rounded-xl border border-emerald-600 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800 hover:bg-emerald-100"
                 >
                   ✅ Energia voltou
@@ -303,7 +406,22 @@ export function ProducerPage() {
                         <ScoreBadge score={s.criticality_score} />
                         <button
                           type="button"
-                          onClick={() => void toggleStructureStatus(s.id, s.status)}
+                          onClick={() =>
+                            setPendingAction({
+                              title:
+                                s.status === "ATIVO"
+                                  ? "Marcar vazio sanitário"
+                                  : "Reativar estrutura",
+                              description:
+                                s.status === "ATIVO"
+                                  ? `Marcar "${s.label || s.activity_type}" em vazio sanitário zera a criticidade desta estrutura. Confirmar?`
+                                  : `Reativar "${s.label || s.activity_type}" na fila de criticidade?`,
+                              confirmLabel:
+                                s.status === "ATIVO" ? "Confirmar vazio" : "Confirmar reativação",
+                              tone: "warning",
+                              run: () => toggleStructureStatus(s.id, s.status)
+                            })
+                          }
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
                         >
                           {s.status === "ATIVO" ? "Marcar vazio" : "Reativar"}

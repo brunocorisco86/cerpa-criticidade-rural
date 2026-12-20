@@ -3,7 +3,13 @@ export type GeneratorType = "NONE" | "MANUAL" | "AUTO";
 export type ActivityType = "AVICULTURA" | "SUINOCULTURA" | "PISCICULTURA";
 export type StructureType = "ISOPAINEL" | "CORTINA" | "FECHADO" | "REVESTIDO" | "ESCAVADO";
 export type StructureStatus = "ATIVO" | "VAZIO_SANITARIO";
-export type OutageStatus = "OPEN" | "DISPATCHED" | "RESOLVED" | "CANCELLED";
+export type OutageStatus =
+  | "OPEN"
+  | "ASSUMED"
+  | "DISPATCHED"
+  | "RESOLVED"
+  | "REOPENED"
+  | "CANCELLED";
 
 export interface AuthSession {
   access_token: string;

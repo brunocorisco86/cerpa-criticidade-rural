@@ -11,10 +11,10 @@ from app.core.audit import record_audit
 from app.core.rbac import require_roles
 from app.db.session import get_db
 from app.models.entities import (
+    ACTIVE_OUTAGE_STATUSES,
     ConsumerUnit,
     ElectricalAsset,
     OutageReport,
-    OutageStatus,
     SystemSetting,
     User,
     UserRole,
@@ -56,9 +56,7 @@ async def get_geo_clusters(
     ).scalars().all()
     active_outages = (
         await db.execute(
-            select(OutageReport).where(
-                OutageReport.status.in_([OutageStatus.OPEN, OutageStatus.DISPATCHED])
-            )
+            select(OutageReport).where(OutageReport.status.in_(ACTIVE_OUTAGE_STATUSES))
         )
     ).scalars().all()
     outage_by_unit = {o.consumer_unit_id: o for o in active_outages}

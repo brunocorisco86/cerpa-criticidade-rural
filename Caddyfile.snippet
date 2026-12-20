@@ -1,32 +1,27 @@
-# Adicione este bloco ao Caddyfile já existente na sua VPS.
-# Substitua "cerpa.seu-dominio.com.br" pelo domínio desejado.
-cerpa.seu-dominio.com.br {
-    encode zstd gzip
+# Bloco real de produção sob subpath /cerpa/ para incluir no Caddyfile da VPS.
+# Mantém o PWA estático servido diretamente pelo Caddy (0 MB extra de Node)
+# e bloqueia documentação/métricas internamente com 404.
 
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        Permissions-Policy "geolocation=(self)"
-        -Server
+    # CERPA Criticidade Rural (PWA estático + API <= 128MB RAM)
+    redir /cerpa /cerpa/ 308
+
+    @cerpa_blocked path /cerpa/docs* /cerpa/redoc* /cerpa/openapi.json /cerpa/metrics* /cerpa/api/docs* /cerpa/api/redoc* /cerpa/api/openapi.json /cerpa/api/metrics*
+    handle @cerpa_blocked {
+        respond "Not Found" 404
     }
 
-    # Block API documentation routes explicitly at proxy level too
-    @blocked_docs path /docs* /redoc* /openapi.json
-    respond @blocked_docs 404
-
-    handle /api/* {
+    handle /cerpa/health {
+        rewrite * /health
         reverse_proxy cerpa-api:8000
     }
 
-    handle /health {
+    handle_path /cerpa/api/* {
+        rewrite * /api{path}
         reverse_proxy cerpa-api:8000
     }
 
-    handle {
-        root * /srv/cerpa/dist
+    handle_path /cerpa/* {
+        root * /srv/portal/cerpa
         try_files {path} /index.html
         file_server
     }
-}
